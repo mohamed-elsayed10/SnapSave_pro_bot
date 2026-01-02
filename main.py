@@ -3,86 +3,76 @@ import logging
 from telegram import Update, constants
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 import yt_dlp
+from flask import Flask
+from threading import Thread
+
+# ---------------- إعدادات السيرفر الوهمي (عشان Render) ----------------
+app_flask = Flask(__name__)
+
+@app_flask.route('/')
+def home():
+    return "Bot is alive and running!"
+
+def run_flask():
+    app_flask.run(host='0.0.0.0', port=8080)
+
+def keep_alive():
+    t = Thread(target=run_flask)
+    t.start()
 
 # ---------------- إعدادات البوت ----------------
 TOKEN = "7964652306:AAFbEffJJg17FWGXDBq1z_1rEbAtaklXxms"
 
-# تفعيل الـ Logging عشان لو حصل خطأ نعرف سببه
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
 
-# ---------------- دالة البداية ----------------
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_name = update.effective_user.first_name
-    await update.message.reply_text(
-        f"أهلاً يا {user_name}! 👋\n\n"
-        "أنا جاهز يا بطل.. ابعتلي أي رابط (TikTok, Instagram, YouTube Shorts)\n"
-        "وهحملهولك فوراً بجودة عالية. 🚀"
-    )
+    await update.message.reply_text(f"أهلاً يا {user_name}! 👋\nجاهز للتحميل.. ابعت الرابط.")
 
-# ---------------- دالة التحميل المطور ----------------
 async def download_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
     url = update.message.text
-    
-    # 1. رسالة مبدئية وتأثير "جاري الكتابة"
-    status_msg = await update.message.reply_text("🔎 جاري فحص الرابط... ثواني")
+    status_msg = await update.message.reply_text("🔎 جاري المعالجة...")
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=constants.ChatAction.RECORD_VIDEO)
 
     try:
-        # إعدادات yt-dlp الاحترافية
         ydl_opts = {
-            'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best', # أفضل جودة MP4
-            'outtmpl': 'downloads/%(id)s.%(ext)s', # حفظ في فولدر اسمه downloads
-            'noplaylist': True, # فيديو واحد بس مش قائمة تشغيل
+            'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+            'outtmpl': 'downloads/%(id)s.%(ext)s',
+            'noplaylist': True,
             'quiet': True,
-            'max_filesize': 50 * 1024 * 1024, # (اختياري) تجنب الفيديوهات الأكبر من 50 ميجا عشان تليجرام بيزعل
+            'max_filesize': 50 * 1024 * 1024,
+            # إضافة كوكي (اختياري لو فيه مشاكل مستقبلية)
         }
 
-        # التأكد من وجود فولدر التحميل
         if not os.path.exists('downloads'):
             os.makedirs('downloads')
 
-        filename = None
-        caption_text = "تم التحميل ✅"
-
-        # 2. بدء التحميل من الموقع
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            await status_msg.edit_text("⬇️ جاري التحميل من الموقع...")
+            await status_msg.edit_text("⬇️ جاري التحميل من السيرفر...")
             info = ydl.extract_info(url, download=True)
             filename = ydl.prepare_filename(info)
-            caption_text = info.get('title', 'Video Downloaded') # محاولة جلب عنوان الفيديو
+            caption = info.get('title', 'Video')
 
-        # 3. رفع الفيديو لتليجرام
         if filename and os.path.exists(filename):
-            await status_msg.edit_text("⬆️ جاري الرفع ليك... (بيعتمد على سرعة النت)")
+            await status_msg.edit_text("⬆️ جاري الرفع ليك...")
             await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=constants.ChatAction.UPLOAD_VIDEO)
-            
             with open(filename, 'rb') as video_file:
-                await update.message.reply_video(
-                    video=video_file, 
-                    caption=f"{caption_text}\n\n🤖 @YourBotName",
-                    supports_streaming=True
-                )
+                await update.message.reply_video(video=video_file, caption=caption)
             
-            # مسح الملف ورسالة الحالة
             await status_msg.delete()
             os.remove(filename)
         else:
-            await status_msg.edit_text("❌ حصلت مشكلة: الملف منزلش، ممكن الرابط غلط أو خاص.")
+            await status_msg.edit_text("❌ فشل التحميل.")
 
     except Exception as e:
-        print(e) # عشان يظهرلك الخطأ في الـ Terminal
-        if "File is too large" in str(e):
-             await status_msg.edit_text("❌ الفيديو ده حجمه كبير أوي (أكبر من 50 ميجا) وتليجرام بيرفضه.")
-        else:
-            await status_msg.edit_text("❌ حصل خطأ أثناء التحميل. تأكد إن الرابط متاح للعام (Public).")
-            
-        # تنظيف لو فيه ملف اتبقى
+        print(e)
+        await status_msg.edit_text("❌ حدث خطأ، تأكد من الرابط.")
         if filename and os.path.exists(filename):
             os.remove(filename)
 
-# ---------------- التشغيل ----------------
 if __name__ == "__main__":
-    print("Bot is Running V2.0... 🚀")
+    keep_alive() # تشغيل السيرفر الوهمي الأول
+    print("Bot is Running... 🚀")
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, download_video))
